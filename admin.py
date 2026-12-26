@@ -58,3 +58,13 @@ def get_all_orders(session = Depends(get_session), user = Depends(verify_current
     verify_role(user)
     orders = session.execute(select(OrderModel)).scalars().all()
     return orders
+
+@admin_router.delete("/users/{user_id}")
+def delete_user(user_id: int, session = Depends(get_session), user = Depends(verify_current_user), target_user = Depends(get_user_or_404)):
+    if user.role != Roles.owner and target_user.role == Roles.owner:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if user.id == target_user.id:
+        raise HTTPException(status_code=409, detail="You can't delete yourself")
+    session.delete(target_user)
+    session.commit()
+    return {"message" : "User deleted successfully", "id" : user_id}
