@@ -1,7 +1,7 @@
 from fastapi import Depends, HTTPException, APIRouter
 from pydantic import BaseModel
 
-from models import UserModel, Roles
+from models import UserModel, Roles, OrderModel
 from database import get_session
 from sqlalchemy import select
 from orders import OrderResponse
@@ -52,3 +52,9 @@ def update_user_role(user_id: int, role:UpdateUserRole, target_user = Depends(ge
     target_user.role = role.role
     session.commit()
     return {"message" : "Role updated successfully", "id" : target_user.id}
+
+@admin_router.get("/orders", response_model=list[OrderResponse])
+def get_all_orders(session = Depends(get_session), user = Depends(verify_current_user)):
+    verify_role(user)
+    orders = session.execute(select(OrderModel)).scalars().all()
+    return orders
