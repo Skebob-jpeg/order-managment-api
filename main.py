@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 
-from orders import router
+from orders import order_router
+from users import user_router
+from admin import admin_router
 
 app = FastAPI()
 
@@ -10,8 +12,9 @@ def get_about():
     return {"name": "Order Management API", "version": "1.0.0", "status": "running"}
 
 
-app.include_router(router, prefix="/order")
-
+app.include_router(order_router, prefix="/order")
+app.include_router(user_router)
+app.include_router(admin_router, prefix="/admin")
 
 
 

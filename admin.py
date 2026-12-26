@@ -1,0 +1,54 @@
+from fastapi import Depends, HTTPException, APIRouter
+from pydantic import BaseModel
+
+from models import UserModel, Roles
+from database import get_session
+from sqlalchemy import select
+from orders import OrderResponse
+
+from users import verify_current_user
+
+admin_router = APIRouter()
+
+class User(BaseModel):
+    id: int
+    email: str
+    role: Roles
+
+class UpdateUserRole(BaseModel):
+    role: Roles
+
+def verify_role(user):
+    if user.role != Roles.admin and user.role != Roles.owner:
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+def get_user_or_404(user_id,  session= Depends(get_session), user = Depends(verify_current_user)):
+    verify_role(user)
+    user = session.get(UserModel, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+@admin_router.get("/users", response_model=list[User])
+def get_users(session = Depends(get_session), user = Depends(verify_current_user)):
+    verify_role(user)
+    users = session.execute(select(UserModel)).scalars().all()
+    return users
+
+@admin_router.get("/users/{user_id}", response_model=User)
+def get_user(user_id: int, user = Depends(get_user_or_404)):
+    return user
+
+@admin_router.get("/users/{user_id}/orders", response_model=list[OrderResponse])
+def get_user_orders(user_id: int, user = Depends(get_user_or_404)):
+    return user.orders
+
+@admin_router.patch("/users/{user_id}/role")
+def update_user_role(user_id: int, role:UpdateUserRole, target_user = Depends(get_user_or_404), current_user= Depends(verify_current_user), session = Depends(get_session)):
+    if target_user.id == current_user.id:
+        raise HTTPException(status_code=409, detail="You can't update your role")
+    if current_user.role != Roles.owner:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    target_user.role = role.role
+    session.commit()
+    return {"message" : "Role updated successfully", "id" : target_user.id}

@@ -1,11 +1,12 @@
 from fastapi import APIRouter, HTTPException, Depends, Query
 from pydantic import BaseModel, Field
-
-from database import get_order_or_404, get_session
 from sqlalchemy import select
-from models import OrderModel, OrderStatus
 
-router = APIRouter()
+from database import get_session
+from models import OrderModel, OrderStatus, Roles
+from users import verify_current_user
+
+order_router = APIRouter()
 
 logic = {
     OrderStatus.pending: [OrderStatus.processing, OrderStatus.cancelled],
@@ -14,6 +15,16 @@ logic = {
     OrderStatus.delivered: [],
     OrderStatus.cancelled: []
 }
+
+def get_order_or_404(order_id,  session= Depends(get_session), user = Depends(verify_current_user)):
+    order = session.get(OrderModel, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if user.role == Roles.admin or user.role == Roles.owner:
+        return order
+    if order.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return order
 
 def validate_status_transition(new_status, current_status):
     if new_status not in logic[current_status]:
@@ -48,21 +59,22 @@ class DeletePatchPutOrder(BaseModel):
     id: int
 
 
-@router.post("", status_code=201, response_model=OrderResponse)
-def create_order(order: Order, session=Depends(get_session)):
-    new_order = OrderModel(product=order.product, quantity=order.quantity)
+@order_router.post("", status_code=201, response_model=OrderResponse)
+def create_order(order: Order, session=Depends(get_session), user = Depends(verify_current_user)):
+    new_order = OrderModel(product=order.product, quantity=order.quantity, user_id=user.id)
     session.add(new_order)
     session.commit()
     return new_order
 
 
-@router.get("", response_model=list[OrderResponse])
+@order_router.get("", response_model=list[OrderResponse])
 def get_orders(
     min_quantity: int | None = Query(default=None, ge=0),
     product: str | None = Query(default=None, min_length=2, max_length=200),
     limit: int | None = Query(default=None, ge=1),
     offset: int | None = Query(default=None, ge=0),
     session=Depends(get_session),
+    user = Depends(verify_current_user)
 ):
 
     query = select(OrderModel)
@@ -74,16 +86,17 @@ def get_orders(
         query = query.limit(limit)
     if offset is not None:
         query = query.offset(offset)
+    query = query.where(OrderModel.user_id == user.id)
     orders = session.execute(query).scalars().all()
     return orders
 
 
-@router.get("/{order_id}", response_model=OrderResponse)
+@order_router.get("/{order_id}", response_model=OrderResponse)
 def get_order(order_id: int, order = Depends(get_order_or_404)):
     return order
 
 
-@router.put("/{order_id}", response_model=DeletePatchPutOrder)
+@order_router.put("/{order_id}", response_model=DeletePatchPutOrder)
 def update_order(order_id: int, order: ReplaceOrder,
                  session=Depends(get_session),
                  existing_order = Depends(get_order_or_404)):
@@ -97,14 +110,14 @@ def update_order(order_id: int, order: ReplaceOrder,
     return {"message": "Order updated", "id": order_id}
 
 
-@router.delete("/{order_id}", response_model=DeletePatchPutOrder)
+@order_router.delete("/{order_id}", response_model=DeletePatchPutOrder)
 def delete_order(order_id: int, session = Depends(get_session), order = Depends(get_order_or_404)):
     session.delete(order)
     session.commit()
     return {"message": "Order deleted", "id": order_id}
 
 
-@router.patch("/{order_id}", response_model=DeletePatchPutOrder)
+@order_router.patch("/{order_id}", response_model=DeletePatchPutOrder)
 def patch_order(order_id: int, order: UpdateOrder, session=Depends(get_session),
                 existing_order = Depends(get_order_or_404)):
 
