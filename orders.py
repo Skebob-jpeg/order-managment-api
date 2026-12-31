@@ -3,7 +3,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from database import get_session
-from models import OrderModel, OrderStatus, Roles
+from models import OrderModel, OrderStatus, Roles, OrderHistory
+from order_history import add_to_history
 from users import verify_current_user
 
 order_router = APIRouter()
@@ -16,14 +17,16 @@ logic = {
     OrderStatus.cancelled: []
 }
 
-def get_order_or_404(order_id,  session= Depends(get_session), user = Depends(verify_current_user)):
+def get_order_or_404(order_id,  session= Depends(get_session),
+                     user = Depends(verify_current_user)):
     order = session.get(OrderModel, order_id)
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    if user.role == Roles.admin or user.role == Roles.owner:
-        return order
     if order.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        detail = "Forbidden"
+        if user.Role == Roles.admin or user.Role == Roles.owner:
+            detail += ". Use /admin/order instead"
+        raise HTTPException(status_code=403, detail=detail)
     return order
 
 def validate_status_transition(new_status, current_status):
@@ -60,7 +63,8 @@ class DeletePatchPutOrder(BaseModel):
 
 
 @order_router.post("", status_code=201, response_model=OrderResponse)
-def create_order(order: Order, session=Depends(get_session), user = Depends(verify_current_user)):
+def create_order(order: Order, session=Depends(get_session),
+                 user = Depends(verify_current_user)):
     new_order = OrderModel(product=order.product, quantity=order.quantity, user_id=user.id)
     session.add(new_order)
     session.commit()
@@ -99,13 +103,16 @@ def get_order(order_id: int, order = Depends(get_order_or_404)):
 @order_router.put("/{order_id}", response_model=DeletePatchPutOrder)
 def update_order(order_id: int, order: ReplaceOrder,
                  session=Depends(get_session),
-                 existing_order = Depends(get_order_or_404)):
+                 existing_order = Depends(get_order_or_404), user = Depends(verify_current_user)):
     validate_status_transition(order.status, existing_order.status)
 
     existing_order.product = order.product
     existing_order.quantity = order.quantity
+    old_status = existing_order.status
     existing_order.status = order.status
     session.commit()
+    add_to_history(OrderHistory(order_id=order_id, changed_by_id=user.id, old_status=old_status,
+                                new_status=existing_order.status), session)
 
     return {"message": "Order updated", "id": order_id}
 
@@ -119,7 +126,7 @@ def delete_order(order_id: int, session = Depends(get_session), order = Depends(
 
 @order_router.patch("/{order_id}", response_model=DeletePatchPutOrder)
 def patch_order(order_id: int, order: UpdateOrder, session=Depends(get_session),
-                existing_order = Depends(get_order_or_404)):
+                existing_order = Depends(get_order_or_404), user = Depends(verify_current_user)):
 
     order_data = order.model_dump(exclude_unset=True, exclude_none=True)
     if not order_data:
@@ -132,7 +139,10 @@ def patch_order(order_id: int, order: UpdateOrder, session=Depends(get_session),
     if "quantity" in order_data:
         existing_order.quantity = order_data["quantity"]
     if "status" in order_data:
+        old_status = existing_order.status
         existing_order.status = order_data["status"]
+        add_to_history(OrderHistory(order_id=order_id, changed_by_id=user.id, old_status=old_status,
+                                    new_status=existing_order.status), session)
     session.commit()
 
     return {"message": "Order updated", "id": order_id}

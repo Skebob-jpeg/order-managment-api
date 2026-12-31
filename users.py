@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 from fastapi import APIRouter, HTTPException, Depends, Header
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr
 from pwdlib import PasswordHash
 from sqlalchemy import select
 
@@ -15,11 +15,12 @@ user_router = APIRouter()
 
 
 class Registration(BaseModel):
-    email: str = Field(min_length=5, max_length=200)
+    email: EmailStr = Field(min_length=5, max_length=200)
     password: str = Field(min_length=5, max_length=200)
 
 @user_router.post("/register", status_code=201)
 def register(data: Registration, session = Depends(get_session)):
+    print("REGISTER DATABASE:", session.get_bind().url)
     email = data.email
     password = data.password
 
@@ -45,6 +46,7 @@ def create_access_token(user_id):
 
 @user_router.post("/login", status_code=200)
 def login(data: Registration, session = Depends(get_session)):
+    print("LOGIN DATABASE:", session.get_bind().url)
     email = data.email
     password = data.password
 
@@ -65,7 +67,9 @@ def verify_access_token(token):
         raise HTTPException(status_code=401, detail="Invalid token. Please log in again")
     return payload
 
-def verify_current_user(authorization : str = Header(), session = Depends(get_session)):
+def verify_current_user(authorization : str | None = Header(default=None), session = Depends(get_session)):
+    if authorization is None:
+        raise HTTPException(status_code=401, detail="Invalid header. Please try again")
     if not authorization.startswith('Bearer ') or len(authorization.split()) != 2:
         raise HTTPException(status_code=401, detail="Invalid header. Please try again")
     token = authorization.split()[1]

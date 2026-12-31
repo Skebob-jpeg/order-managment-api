@@ -1,12 +1,22 @@
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.engine.url import URL
 
-from models import Base
+from secret import DATABASE_PASSWORD
 
-engine = create_engine('sqlite:///database.db')
-Base.metadata.create_all(engine)
+url = URL.create(
+    drivername = "postgresql+psycopg",
+    username = "BohdanOliinyk",
+    password = DATABASE_PASSWORD,
+    host = "localhost",
+    port = 5432,
+    database = "database",
+)
+
+engine = create_engine(url)
 
 def get_session():
     with Session(engine) as session:
         yield session
+
